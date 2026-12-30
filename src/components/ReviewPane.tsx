@@ -24,13 +24,18 @@ interface Props {
   activeTab: Tab;
   onTabChange: (t: Tab) => void;
   onSpanForItem: (item: RequirementItem | null) => void;
+  onSpanFocusForItem: (item: RequirementItem) => void;
   onItemStatement: (id: string, text: string) => void;
   onItemStatus: (id: string, status: RequirementStatus) => void;
   onAddItem: (statement: string, category: RequirementItem["category"]) => void;
   onDeleteItem: (id: string) => void;
   onForkSelect: (id: string, sel: ForkSelection, custom?: string) => void;
   onQuoteHover: (quote: string | null) => void;
+  onQuoteFocus: (quote: string) => void;
   onChecklistToggle: (id: string) => void;
+  onChecklistEdit: (id: string, text: string) => void;
+  onChecklistAdd: (text: string) => void;
+  onChecklistDelete: (id: string) => void;
 }
 
 const STATUS_STYLE: Record<RequirementStatus, { label: string; cls: string }> = {
@@ -91,9 +96,8 @@ function AuditStrip({ analysis }: { analysis: AnalysisResult }) {
       ))}
       <span className="flex items-baseline gap-1">
         <span className="font-mono font-semibold text-[#111827]">
-          {m.mode === "llm" ? "LLM" : "Fallback"}
+          {m.mode === "llm" ? "Live Gemini" : "Deterministic Fallback"}
         </span>
-        <span className="text-[#475569]">Engine Mode</span>
       </span>
       <span className="ml-auto font-mono text-[10px] text-[#9CA3AF]">
         {m.totalItems} items · {m.demotedCount} auto-demoted
@@ -102,9 +106,91 @@ function AuditStrip({ analysis }: { analysis: AnalysisResult }) {
   );
 }
 
+function SpanGateAuditRow({ analysis }: { analysis: AnalysisResult }) {
+  const [open, setOpen] = useState(false);
+  const candidateClaims = analysis.items.filter(
+    (i) => i.originalStatus === "confirmed"
+  );
+  const exactMatches = analysis.items.filter(
+    (i) => i.verifiedStatus === "confirmed" && !i.gateNote
+  );
+  const normalizedMatches = analysis.items.filter(
+    (i) => i.verifiedStatus === "confirmed" && !!i.gateNote
+  );
+  const demoted = analysis.items.filter(
+    (i) => i.originalStatus === "confirmed" && i.verifiedStatus === "unclear" && !!i.gateNote
+  );
+
+  return (
+    <div className="border-b border-[#D1D5DB] bg-white">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between px-4 py-1.5 text-left text-[11px] hover:bg-[#F8FAFC] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0F766E]"
+      >
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[#475569]">
+          <span className="font-semibold text-[#111827]">Span Gate Audit</span>
+          <span className="font-mono">
+            {candidateClaims.length} candidate ·{" "}
+            <span className="text-[#0F766E]">{exactMatches.length} exact</span>
+            {normalizedMatches.length > 0 && (
+              <span> · {normalizedMatches.length} normalized</span>
+            )}
+            {" · "}
+            <span className={demoted.length > 0 ? "text-[#92400E]" : ""}>
+              {demoted.length} demoted
+            </span>
+          </span>
+        </span>
+        <span className="font-mono text-[10px] text-[#475569]">
+          {open ? "Hide ▴" : "Details ▾"}
+        </span>
+      </button>
+
+      {open && (
+        <div className="border-t border-[#E5E7EB] bg-[#F8FAFC] px-4 py-2.5 text-[11px] text-[#475569]">
+          <div className="grid grid-cols-3 gap-2 font-mono">
+            <div>
+              <div className="text-[10px] uppercase text-[#9CA3AF]">Candidate claims</div>
+              <div className="text-sm font-semibold text-[#111827]">{candidateClaims.length}</div>
+            </div>
+            <div>
+              <div className="text-[10px] uppercase text-[#9CA3AF]">Exact verbatim</div>
+              <div className="text-sm font-semibold text-[#0F766E]">{exactMatches.length}</div>
+            </div>
+            <div>
+              <div className="text-[10px] uppercase text-[#9CA3AF]">Auto-demoted</div>
+              <div className={`text-sm font-semibold ${demoted.length > 0 ? "text-[#92400E]" : "text-[#111827]"}`}>
+                {demoted.length}
+              </div>
+            </div>
+          </div>
+
+          {demoted.length > 0 ? (
+            <ul className="mt-2 space-y-1.5 border-t border-[#E5E7EB] pt-2">
+              {demoted.map((d) => (
+                <li key={d.id} className="rounded border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-1.5 text-[#92400E]">
+                  <span className="font-medium text-[#111827]">{d.statement}</span>
+                  <div className="mt-0.5 font-mono text-[10px]">⚠ {d.gateNote}</div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-2 border-t border-[#E5E7EB] pt-2 text-[#475569]">
+              No claims were auto-demoted — every confirmed requirement matched a verbatim source span.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ReviewTab({
   analysis,
   onSpanForItem,
+  onSpanFocusForItem,
   onItemStatement,
   onItemStatus,
   onAddItem,
@@ -113,6 +199,7 @@ function ReviewTab({
   Props,
   | "analysis"
   | "onSpanForItem"
+  | "onSpanFocusForItem"
   | "onItemStatement"
   | "onItemStatus"
   | "onAddItem"
@@ -125,15 +212,20 @@ function ReviewTab({
   return (
     <div className="pane-scroll h-full overflow-auto">
       <AuditStrip analysis={analysis} />
+      <SpanGateAuditRow analysis={analysis} />
       <ul className="divide-y divide-[#E5E7EB]">
         {analysis.items.map((item) => {
           const st = STATUS_STYLE[item.verifiedStatus];
+          const hasSpan = item.spanStart != null && item.spanEnd != null;
           return (
             <li
               key={item.id}
-              className="px-4 py-3"
+              className={`px-4 py-3 ${hasSpan ? "cursor-pointer hover:bg-[#F8FAFC]/70" : ""}`}
               onMouseEnter={() => onSpanForItem(item)}
               onMouseLeave={() => onSpanForItem(null)}
+              onClick={() => {
+                if (hasSpan) onSpanFocusForItem(item);
+              }}
             >
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded border border-[#D1D5DB] bg-[#F8FAFC] px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-[#475569]">
@@ -156,6 +248,7 @@ function ReviewTab({
                 )}
                 <select
                   value={item.verifiedStatus}
+                  onClick={(e) => e.stopPropagation()}
                   onChange={(e) =>
                     onItemStatus(item.id, e.target.value as RequirementStatus)
                   }
@@ -170,7 +263,10 @@ function ReviewTab({
                 </select>
                 <button
                   type="button"
-                  onClick={() => onDeleteItem(item.id)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeleteItem(item.id);
+                  }}
                   aria-label="Delete item"
                   className="text-[#9CA3AF] hover:text-[#B91C1C] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]"
                 >
@@ -180,6 +276,7 @@ function ReviewTab({
 
               <textarea
                 value={item.statement}
+                onClick={(e) => e.stopPropagation()}
                 onChange={(e) => onItemStatement(item.id, e.target.value)}
                 rows={Math.min(3, Math.max(1, Math.ceil(item.statement.length / 90)))}
                 className="mt-1.5 w-full resize-y rounded border border-transparent bg-transparent px-1 py-0.5 text-[13px] leading-snug text-[#111827] hover:border-[#D1D5DB] focus:border-[#0F766E] focus:bg-white focus:outline-none"
@@ -241,7 +338,8 @@ function ForksTab({
   analysis,
   onForkSelect,
   onQuoteHover,
-}: Pick<Props, "analysis" | "onForkSelect" | "onQuoteHover">) {
+  onQuoteFocus,
+}: Pick<Props, "analysis" | "onForkSelect" | "onQuoteHover" | "onQuoteFocus">) {
   if (!analysis) return null;
   if (analysis.forks.length === 0) {
     return (
@@ -263,6 +361,7 @@ function ForksTab({
           fork={f}
           onSelect={onForkSelect}
           onQuoteHover={onQuoteHover}
+          onQuoteFocus={onQuoteFocus}
         />
       ))}
     </div>
@@ -317,17 +416,24 @@ function BriefTab({
         </div>
       )}
 
-      <div className="flex items-center justify-between">
-        <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
-          Compiled EARS Brief
-        </h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#475569]">
+            Compiled EARS Brief
+          </h3>
+          {briefDirty && (
+            <span className="rounded border border-[#0F766E] bg-[#F0FDFA] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#0F766E]">
+              Manual edit preserved
+            </span>
+          )}
+        </div>
         {briefDirty && (
           <button
             type="button"
             onClick={onRecompileBrief}
             className="rounded border border-[#D1D5DB] px-2 py-0.5 text-[11px] text-[#475569] hover:border-[#0F766E] hover:text-[#0F766E] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]"
           >
-            Recompile (discard manual edits)
+            Reset to compiled
           </button>
         )}
       </div>
@@ -344,37 +450,88 @@ function BriefTab({
 
 function ChecklistTab({
   compiled,
-  checkedState,
   onChecklistToggle,
-}: Pick<Props, "compiled" | "checkedState" | "onChecklistToggle">) {
+  onChecklistEdit,
+  onChecklistAdd,
+  onChecklistDelete,
+}: Pick<
+  Props,
+  "compiled" | "checkedState" | "onChecklistToggle" | "onChecklistEdit" | "onChecklistAdd" | "onChecklistDelete"
+>) {
+  const [newDeliverable, setNewDeliverable] = useState("");
   if (!compiled) return null;
   const done = compiled.checklist.filter((c) => c.checked).length;
   return (
     <div className="pane-scroll h-full overflow-auto p-4">
       <p className="mb-2 text-[11px] text-[#475569]">
-        {done}/{compiled.checklist.length} deliverables checked — manual edits to
-        requirement text are preserved on recompile.
+        {done}/{compiled.checklist.length} deliverables checked — inline edits and
+        added deliverables are preserved across fork toggles.
       </p>
       <ul className="space-y-1.5">
         {compiled.checklist.map((c) => (
           <li key={c.id}>
-            <label className="flex cursor-pointer items-start gap-2 rounded-md border border-[#E5E7EB] bg-white px-3 py-2 text-sm hover:border-[#0F766E]/50">
+            <div className="flex items-center gap-2 rounded-md border border-[#E5E7EB] bg-white px-3 py-2 text-sm hover:border-[#0F766E]/50">
               <input
                 type="checkbox"
                 checked={c.checked}
                 onChange={() => onChecklistToggle(c.id)}
-                className="mt-0.5 accent-[#0F766E]"
+                aria-label={`Toggle deliverable: ${c.text}`}
+                className="shrink-0 accent-[#0F766E]"
               />
-              <span className={c.checked ? "text-[#9CA3AF] line-through" : "text-[#111827]"}>
-                {c.text}
-              </span>
-              <span className="ml-auto shrink-0 font-mono text-[10px] uppercase text-[#9CA3AF]">
+              <input
+                type="text"
+                value={c.text}
+                onChange={(e) => onChecklistEdit(c.id, e.target.value)}
+                aria-label="Edit deliverable text"
+                className={`min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 py-0.5 text-sm focus:border-[#0F766E] focus:bg-white focus:outline-none ${
+                  c.checked ? "text-[#9CA3AF] line-through" : "text-[#111827]"
+                }`}
+              />
+              {c.edited && (
+                <span className="shrink-0 font-mono text-[10px] text-[#0F766E]">
+                  edited
+                </span>
+              )}
+              <span className="shrink-0 font-mono text-[10px] uppercase text-[#9CA3AF]">
                 {c.origin}
               </span>
-            </label>
+              {c.origin === "manual" && (
+                <button
+                  type="button"
+                  onClick={() => onChecklistDelete(c.id)}
+                  aria-label={`Delete deliverable: ${c.text}`}
+                  className="shrink-0 text-[#9CA3AF] hover:text-[#B91C1C] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]"
+                >
+                  ×
+                </button>
+              )}
+            </div>
           </li>
         ))}
       </ul>
+
+      <form
+        className="mt-3 flex items-center gap-2 border-t border-[#E5E7EB] pt-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!newDeliverable.trim()) return;
+          onChecklistAdd(newDeliverable.trim());
+          setNewDeliverable("");
+        }}
+      >
+        <input
+          value={newDeliverable}
+          onChange={(e) => setNewDeliverable(e.target.value)}
+          placeholder="Add a deliverable manually…"
+          className="flex-1 rounded-md border border-[#D1D5DB] px-2 py-1.5 text-xs focus:border-[#0F766E] focus:outline-none"
+        />
+        <button
+          type="submit"
+          className="rounded-md border border-[#0F766E] px-3 py-1.5 text-xs font-medium text-[#0F766E] hover:bg-[#F0FDFA] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]"
+        >
+          Add
+        </button>
+      </form>
     </div>
   );
 }

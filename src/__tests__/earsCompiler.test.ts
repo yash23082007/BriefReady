@@ -135,4 +135,25 @@ describe("EARS Compiler", () => {
     const out = compileBrief(mkResult([], [fork]), {});
     expect(out.markdown).toContain("The system SHALL support both web and mobile");
   });
+
+  it("preserves manual checklist text edits and custom deliverables across A/B fork switches", () => {
+    const req = mkItem({ id: "r1", statement: "Booking flow" });
+    const overrides = {
+      edits: { "item:r1": "Booking flow with SMS reminder" },
+      customItems: [{ id: "manual:1", text: "Client training PDF" }],
+    };
+
+    const outA = compileBrief(mkResult([req], [mkFork("A")]), { "manual:1": true }, overrides);
+    const outB = compileBrief(mkResult([req], [mkFork("B")]), { "manual:1": true }, overrides);
+
+    for (const out of [outA, outB]) {
+      const editedEntry = out.checklist.find((c) => c.id === "item:r1");
+      const customEntry = out.checklist.find((c) => c.id === "manual:1");
+      expect(editedEntry?.text).toBe("Booking flow with SMS reminder");
+      expect(editedEntry?.edited).toBe(true);
+      expect(customEntry?.text).toBe("Client training PDF");
+      expect(customEntry?.origin).toBe("manual");
+      expect(customEntry?.checked).toBe(true);
+    }
+  });
 });

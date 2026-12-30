@@ -9,7 +9,18 @@ export interface ChecklistEntry {
   id: string;
   text: string;
   checked: boolean;
-  origin: "requirement" | "fork" | "baseline";
+  origin: "requirement" | "fork" | "baseline" | "manual";
+  edited?: boolean;
+}
+
+export interface CustomChecklistItem {
+  id: string;
+  text: string;
+}
+
+export interface ChecklistOverrides {
+  edits?: Record<string, string>;
+  customItems?: CustomChecklistItem[];
 }
 
 export interface CompiledOutput {
@@ -52,9 +63,12 @@ function formatEars(item: RequirementItem): string {
  */
 export function compileBrief(
   result: Pick<AnalysisResult, "items" | "forks" | "baselineExclusions">,
-  checkedState: Record<string, boolean>
+  checkedState: Record<string, boolean>,
+  checklistOverrides: ChecklistOverrides = {}
 ): CompiledOutput {
   const { items, forks, baselineExclusions } = result;
+  const edits = checklistOverrides.edits ?? {};
+  const customItems = checklistOverrides.customItems ?? [];
 
   const confirmed = items.filter((i) => i.verifiedStatus === "confirmed");
   const unclear = items.filter((i) => i.verifiedStatus === "unclear");
@@ -73,11 +87,14 @@ export function compileBrief(
       const opt = sel === "A" ? fork.optionA : fork.optionB;
       const other = sel === "A" ? fork.optionB : fork.optionA;
       for (const d of opt.deliverables) {
+        const entryId = `fork:${fork.id}:${sel}:${d}`;
+        const editedText = edits[entryId];
         checklist.push({
-          id: `fork:${fork.id}:${sel}:${d}`,
-          text: d,
-          checked: checkedState[`fork:${fork.id}:${sel}:${d}`] ?? false,
+          id: entryId,
+          text: editedText !== undefined ? editedText : d,
+          checked: checkedState[entryId] ?? false,
           origin: "fork",
+          edited: editedText !== undefined,
         });
       }
       notIncluded.push(...other.excludedIfNotChosen);
@@ -105,11 +122,26 @@ export function compileBrief(
 
   // --- Checklist from confirmed items ---
   for (const item of confirmed) {
+    const entryId = `item:${item.id}`;
+    const editedText = edits[entryId];
     checklist.unshift({
-      id: `item:${item.id}`,
-      text: item.statement,
-      checked: checkedState[`item:${item.id}`] ?? true,
+      id: entryId,
+      text: editedText !== undefined ? editedText : item.statement,
+      checked: checkedState[entryId] ?? true,
       origin: "requirement",
+      edited: editedText !== undefined || item.userEdited,
+    });
+  }
+
+  // --- User-added manual checklist deliverables (survive all fork toggles) ---
+  for (const custom of customItems) {
+    const editedText = edits[custom.id];
+    checklist.push({
+      id: custom.id,
+      text: editedText !== undefined ? editedText : custom.text,
+      checked: checkedState[custom.id] ?? false,
+      origin: "manual",
+      edited: true,
     });
   }
 

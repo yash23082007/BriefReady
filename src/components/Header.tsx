@@ -4,11 +4,15 @@ import type { Preset } from "@/lib/presets";
 import ExportBar from "./ExportBar";
 import type { AnalysisResult } from "@/lib/schema";
 
+export type EnginePreference = "auto" | "deterministic";
+
 interface Props {
   presets: Preset[];
   onPreset: (id: string) => void;
   piiEnabled: boolean;
   onTogglePii: () => void;
+  enginePref: EnginePreference;
+  onEnginePrefChange: (pref: EnginePreference) => void;
   analysis: AnalysisResult | null;
   markdown: string;
   onReset: () => void;
@@ -20,6 +24,8 @@ export default function Header({
   onPreset,
   piiEnabled,
   onTogglePii,
+  enginePref,
+  onEnginePrefChange,
   analysis,
   markdown,
   onReset,
@@ -36,7 +42,7 @@ export default function Header({
         </span>
       </div>
 
-      <div className="mx-2 h-5 w-px bg-[#D1D5DB]" />
+      <div className="mx-1 h-5 w-px bg-[#D1D5DB]" />
 
       <label className="flex items-center gap-1.5 text-xs text-[#475569]">
         <span className="hidden md:inline">Sample:</span>
@@ -60,6 +66,37 @@ export default function Header({
         </select>
       </label>
 
+      <div
+        className="flex items-center rounded-md border border-[#D1D5DB] bg-[#F8FAFC] p-0.5"
+        role="group"
+        aria-label="Engine mode selector"
+      >
+        <button
+          type="button"
+          onClick={() => onEnginePrefChange("auto")}
+          aria-pressed={enginePref === "auto"}
+          className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] ${
+            enginePref === "auto"
+              ? "bg-white text-[#0F766E] shadow-xs"
+              : "text-[#475569] hover:text-[#111827]"
+          }`}
+        >
+          Auto (Gemini + Fallback)
+        </button>
+        <button
+          type="button"
+          onClick={() => onEnginePrefChange("deterministic")}
+          aria-pressed={enginePref === "deterministic"}
+          className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] ${
+            enginePref === "deterministic"
+              ? "bg-white text-[#0F766E] shadow-xs"
+              : "text-[#475569] hover:text-[#111827]"
+          }`}
+        >
+          Deterministic Only
+        </button>
+      </div>
+
       <button
         type="button"
         onClick={onTogglePii}
@@ -78,14 +115,17 @@ export default function Header({
         {mode === "fallback" && (
           <span
             className="rounded border border-[#D1D5DB] bg-[#F8FAFC] px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide text-[#475569]"
-            title="Gemini API unavailable — deterministic rule engine used"
+            title="Deterministic rule-based engine used (zero LLM calls)"
           >
-            Deterministic Mode — API unavailable
+            Deterministic Fallback
           </span>
         )}
         {mode === "llm" && (
-          <span className="rounded border border-[#D1D5DB] bg-[#F8FAFC] px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide text-[#475569]">
-            Engine: LLM
+          <span
+            className="rounded border border-[#0F766E] bg-[#F0FDFA] px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide text-[#0F766E]"
+            title="Extracted by Gemini and verified by the deterministic Span Gate"
+          >
+            Live Gemini
           </span>
         )}
         <ExportBar analysis={analysis} markdown={markdown} onReset={onReset} />

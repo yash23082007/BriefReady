@@ -151,25 +151,36 @@ async function callGemini(text: string): Promise<unknown | null> {
 
 export async function POST(req: NextRequest) {
   let text = "";
+  let forceFallback = false;
   try {
     const body = await req.json();
     text = typeof body?.text === "string" ? body.text : "";
+    forceFallback = body?.forceFallback === true;
   } catch {
     /* fallthrough */
   }
-  if (!text.trim()) {
+  const trimmed = text.trim();
+  if (!trimmed) {
     return NextResponse.json({ error: "Empty request text" }, { status: 400 });
   }
-
-  const llmJson = await callGemini(text);
-  const parsed = RawAnalysis.safeParse(llmJson);
-
-  if (parsed.success) {
-    return NextResponse.json({ analysis: parsed.data, mode: "llm" as const });
+  if (trimmed.length < 10) {
+    return NextResponse.json(
+      { error: "Please paste at least 10 characters so there is enough context to analyze." },
+      { status: 400 }
+    );
   }
 
-  // Deterministic fallback: no key, timeout, HTTP error, or invalid JSON.
-  const fallback = fallbackAnalyze(text);
+  if (!forceFallback) {
+    const llmJson = await callGemini(trimmed);
+    const parsed = RawAnalysis.safeParse(llmJson);
+
+    if (parsed.success) {
+      return NextResponse.json({ analysis: parsed.data, mode: "llm" as const });
+    }
+  }
+
+  // Deterministic fallback: forced, no key, timeout, HTTP error, or invalid JSON.
+  const fallback = fallbackAnalyze(trimmed);
   // Validate our own fallback too — it must always be schema-clean.
   const checked = RawAnalysis.safeParse(fallback);
   if (!checked.success) {

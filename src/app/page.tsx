@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Header from "@/components/Header";
+import Header, { type EnginePreference } from "@/components/Header";
 import SourcePane, { type SourceSpan } from "@/components/SourcePane";
 import ReviewPane, { type Tab } from "@/components/ReviewPane";
 import {
@@ -13,7 +13,11 @@ import {
 } from "@/lib/schema";
 import { applySpanGate } from "@/lib/spanGate";
 import { findSpan } from "@/lib/offsetIndexer";
-import { compileBrief, type CompiledOutput } from "@/lib/earsCompiler";
+import {
+  compileBrief,
+  type CompiledOutput,
+  type CustomChecklistItem,
+} from "@/lib/earsCompiler";
 import { fallbackAnalyze } from "@/lib/fallbackAnalyzer";
 import { PRESETS } from "@/lib/presets";
 import { maskPii, unmaskPii } from "@/lib/piiMask";
@@ -87,12 +91,16 @@ export default function Page() {
   const [sourceText, setSourceText] = useState("");
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [mode, setMode] = useState<"llm" | "fallback" | null>(null);
+  const [enginePref, setEnginePref] = useState<EnginePreference>("auto");
   const [piiEnabled, setPiiEnabled] = useState(false);
   const [checkedState, setCheckedState] = useState<Record<string, boolean>>({});
+  const [checklistEdits, setChecklistEdits] = useState<Record<string, string>>({});
+  const [customChecklistItems, setCustomChecklistItems] = useState<CustomChecklistItem[]>([]);
   const [briefOverride, setBriefOverride] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<Tab>("review");
   const [viewMode, setViewMode] = useState<"highlight" | "edit">("highlight");
   const [activeSpan, setActiveSpan] = useState<{ start: number; end: number } | null>(null);
+  const [pulseKey, setPulseKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hydrated = useRef(false);
@@ -105,12 +113,17 @@ export default function Page() {
       if (draft.analysis) {
         try {
           const parsed = AnalysisResult.safeParse(draft.analysis);
-          if (parsed.success) setAnalysis(parsed.data);
+          if (parsed.success) {
+            setAnalysis(parsed.data);
+            setMode(parsed.data.meta.mode);
+          }
         } catch {
           /* ignore corrupt draft */
         }
       }
       setCheckedState(draft.checkedState ?? {});
+      setChecklistEdits(draft.checklistEdits ?? {});
+      setCustomChecklistItems(draft.customChecklistItems ?? []);
       setBriefOverride(draft.briefOverride ?? null);
     }
     hydrated.current = true;
@@ -125,73 +138,120 @@ export default function Page() {
         savedAt: new Date().toISOString(),
         analysis,
         checkedState,
+        checklistEdits,
+        customChecklistItems,
         briefOverride,
       });
     }, 400);
     return () => clearTimeout(t);
-  }, [sourceText, analysis, checkedState, briefOverride]);
+  }, [sourceText, analysis, checkedState, checklistEdits, customChecklistItems, briefOverride]);
 
   const compiled: CompiledOutput | null = useMemo(
-    () => (analysis ? compileBrief(analysis, checkedState) : null),
-    [analysis, checkedState]
+    () =>
+      analysis
+        ? compileBrief(analysis, checkedState, {
+            edits: checklistEdits,
+            customItems: customChecklistItems,
+          })
+        : null,
+    [analysis, checkedState, checklistEdits, customChecklistItems]
   );
 
   const briefText = briefOverride ?? compiled?.markdown ?? "";
   const briefDirty = briefOverride !== null;
 
-  const analyze = useCallback(async () => {
-    const text = sourceText.trim();
-    if (!text || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const { masked, restore } = piiEnabled
-        ? maskPii(text)
-        : { masked: text, restore: new Map<string, string>() };
-
-      let raw: RawAnalysis | null = null;
-      let engine: "llm" | "fallback" = "fallback";
+  const analyze = useCallback(
+    async (overrideText?: string) => {
+      const text = (overrideText ?? sourceText).trim();
+      if (busy) return;
+      if (!text) {
+        setError("Paste a project request first, or pick one of the sample presets.");
+        return;
+      }
+      if (text.length < 10) {
+        setError("Please paste at least 10 characters so there is enough context to analyze.");
+        return;
+      }
+      setBusy(true);
+      setError(null);
       try {
-        const res = await fetch("/api/analyze", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: masked }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          const parsed = RawAnalysis.safeParse(data?.analysis);
-          if (parsed.success) {
-            raw = parsed.data;
-            engine = data.mode === "llm" ? "llm" : "fallback";
+        const { masked, restore } = piiEnabled
+          ? maskPii(text)
+          : { masked: text, restore: new Map<string, string>() };
+
+        let raw: RawAnalysis | null = null;
+        let engine: "llm" | "fallback" = "fallback";
+        let fallbackNotice: string | null = null;
+
+        if (enginePref === "deterministic") {
+          const fb = fallbackAnalyze(masked);
+          const parsed = RawAnalysis.safeParse(fb);
+          if (!parsed.success) throw new Error("Fallback analysis failed validation");
+          raw = parsed.data;
+          engine = "fallback";
+        } else {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 16_000);
+          try {
+            const res = await fetch("/api/analyze", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              signal: ctrl.signal,
+              body: JSON.stringify({ text: masked, forceFallback: false }),
+            });
+            if (res.ok) {
+              const data = await res.json();
+              const parsed = RawAnalysis.safeParse(data?.analysis);
+              if (parsed.success) {
+                raw = parsed.data;
+                engine = data.mode === "llm" ? "llm" : "fallback";
+              }
+            } else {
+              const errBody = await res.json().catch(() => null);
+              if (typeof errBody?.error === "string" && res.status === 400) {
+                setError(errBody.error);
+                return;
+              }
+              fallbackNotice = "API returned an error — switched to Deterministic Fallback.";
+            }
+          } catch (e) {
+            fallbackNotice =
+              e instanceof DOMException && e.name === "AbortError"
+                ? "Gemini timed out (>15s) — switched to Deterministic Fallback."
+                : "API unreachable — switched to Deterministic Fallback.";
+          } finally {
+            clearTimeout(timer);
           }
         }
-      } catch {
-        /* network failure -> fallback below */
-      }
 
-      if (!raw) {
-        // Last-resort client-side deterministic pass (e.g. API unreachable).
-        const fb = fallbackAnalyze(text);
-        const parsed = RawAnalysis.safeParse(fb);
-        if (!parsed.success) throw new Error("Fallback analysis failed validation");
-        raw = parsed.data;
-        engine = "fallback";
-      }
+        if (!raw) {
+          const fb = fallbackAnalyze(text);
+          const parsed = RawAnalysis.safeParse(fb);
+          if (!parsed.success) throw new Error("Fallback analysis failed validation");
+          raw = parsed.data;
+          engine = "fallback";
+        }
 
-      const restored = unmaskDeep(raw, restore);
-      const result = buildAnalysis(restored, engine, text);
-      setAnalysis(result);
-      setMode(engine);
-      setCheckedState({});
-      setBriefOverride(null);
-      setActiveTab("review");
-      setActiveSpan(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Analysis failed");
-    } finally {
-      setBusy(false);
-    }
-  }, [sourceText, busy, piiEnabled]);
+        const restored = unmaskDeep(raw, restore);
+        const result = buildAnalysis(restored, engine, text);
+        setAnalysis(result);
+        setMode(engine);
+        setCheckedState({});
+        setChecklistEdits({});
+        setCustomChecklistItems([]);
+        setBriefOverride(null);
+        setActiveTab("review");
+        setViewMode("highlight");
+        setActiveSpan(null);
+        if (fallbackNotice) setError(fallbackNotice);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Analysis failed");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [sourceText, busy, piiEnabled, enginePref]
+  );
 
   // ---- item / fork / checklist mutations (all local, instant recompile) ----
   const updateItems = useCallback(
@@ -282,12 +342,42 @@ export default function Page() {
     [compiled, checkedState]
   );
 
+  const onChecklistEdit = useCallback((id: string, text: string) => {
+    setChecklistEdits((prev) => ({ ...prev, [id]: text }));
+  }, []);
+
+  const onChecklistAdd = useCallback((text: string) => {
+    const id = `manual:${Date.now().toString(36)}`;
+    setCustomChecklistItems((prev) => [...prev, { id, text }]);
+  }, []);
+
+  const onChecklistDelete = useCallback((id: string) => {
+    setCustomChecklistItems((prev) => prev.filter((item) => item.id !== id));
+    setChecklistEdits((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setCheckedState((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }, []);
+
   const onSpanForItem = useCallback((item: RequirementItem | null) => {
     setActiveSpan(
       item && item.spanStart != null && item.spanEnd != null
         ? { start: item.spanStart, end: item.spanEnd }
         : null
     );
+  }, []);
+
+  const onSpanFocusForItem = useCallback((item: RequirementItem) => {
+    if (item.spanStart == null || item.spanEnd == null) return;
+    setViewMode("highlight");
+    setActiveSpan({ start: item.spanStart, end: item.spanEnd });
+    setPulseKey((k) => k + 1);
   }, []);
 
   const onQuoteHover = useCallback(
@@ -298,6 +388,17 @@ export default function Page() {
       }
       const m = findSpan(sourceText, quote);
       setActiveSpan(m ? { start: m.start, end: m.end } : null);
+    },
+    [sourceText]
+  );
+
+  const onQuoteFocus = useCallback(
+    (quote: string) => {
+      const m = findSpan(sourceText, quote);
+      if (!m) return;
+      setViewMode("highlight");
+      setActiveSpan({ start: m.start, end: m.end });
+      setPulseKey((k) => k + 1);
     },
     [sourceText]
   );
@@ -323,17 +424,34 @@ export default function Page() {
     setAnalysis(null);
     setMode(null);
     setCheckedState({});
+    setChecklistEdits({});
+    setCustomChecklistItems([]);
     setBriefOverride(null);
     setActiveTab("review");
     setActiveSpan(null);
+    setPulseKey(0);
     setError(null);
     clearDraft();
   }, []);
 
   const onPreset = useCallback((id: string) => {
     const p = PRESETS.find((x) => x.id === id);
-    if (p) setSourceText(p.text);
+    if (p) {
+      setSourceText(p.text);
+      setError(null);
+    }
   }, []);
+
+  const onQuickPreset = useCallback(
+    (id: string) => {
+      const p = PRESETS.find((x) => x.id === id);
+      if (!p) return;
+      setSourceText(p.text);
+      setError(null);
+      void analyze(p.text);
+    },
+    [analyze]
+  );
 
   return (
     <div className="flex h-screen flex-col overflow-hidden">
@@ -342,30 +460,33 @@ export default function Page() {
         onPreset={onPreset}
         piiEnabled={piiEnabled}
         onTogglePii={() => setPiiEnabled((v) => !v)}
+        enginePref={enginePref}
+        onEnginePrefChange={setEnginePref}
         analysis={analysis}
         markdown={briefText}
         onReset={onReset}
         mode={mode}
       />
 
-      {error && (
-        <div className="border-b border-[#FECACA] bg-[#FEF2F2] px-4 py-1.5 text-xs text-[#B91C1C]">
-          {error}
-        </div>
-      )}
-
       <main className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-2">
         <SourcePane
           text={sourceText}
-          onTextChange={setSourceText}
+          onTextChange={(t) => {
+            setSourceText(t);
+            if (error) setError(null);
+          }}
           viewMode={viewMode}
           onViewModeChange={setViewMode}
           spans={sourceSpans}
           activeSpan={activeSpan}
+          pulseKey={pulseKey}
           onSpanHover={(s) => setActiveSpan(s)}
           onAnalyze={() => void analyze()}
           busy={busy}
           hasAnalysis={!!analysis}
+          presets={PRESETS}
+          onQuickPreset={onQuickPreset}
+          inlineError={error}
         />
         <ReviewPane
           analysis={analysis}
@@ -378,13 +499,18 @@ export default function Page() {
           activeTab={activeTab}
           onTabChange={setActiveTab}
           onSpanForItem={onSpanForItem}
+          onSpanFocusForItem={onSpanFocusForItem}
           onItemStatement={onItemStatement}
           onItemStatus={onItemStatus}
           onAddItem={onAddItem}
           onDeleteItem={onDeleteItem}
           onForkSelect={onForkSelect}
           onQuoteHover={onQuoteHover}
+          onQuoteFocus={onQuoteFocus}
           onChecklistToggle={onChecklistToggle}
+          onChecklistEdit={onChecklistEdit}
+          onChecklistAdd={onChecklistAdd}
+          onChecklistDelete={onChecklistDelete}
         />
       </main>
     </div>

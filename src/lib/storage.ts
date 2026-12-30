@@ -6,6 +6,8 @@ export interface StoredDraft {
   /** serialized AnalysisResult or null */
   analysis: unknown;
   checkedState: Record<string, boolean>;
+  checklistEdits?: Record<string, string>;
+  customChecklistItems?: { id: string; text: string }[];
   briefOverride: string | null;
 }
 

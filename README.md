@@ -112,18 +112,28 @@ migrations, or auth configuration needed.
 
 ## Round 2 completed features
 
+### What changed from Round 1
+- Inlined `FORK_OPTION_SCHEMA` in `POST /api/analyze` `responseSchema` (removed unsupported JSON Schema `$ref` / `definitions`), added `x-goog-api-key` header auth, and updated default model to `gemini-2.5-flash`.
+- Set `outputFileTracingRoot: process.cwd()` in `next.config.ts` to silence multi-lockfile warnings.
+- Added the 3rd built-in preset (`Clean Event Microsite`) and one-click preset buttons directly inside `SourcePane`.
+- Moved local reversible PII masking (`src/lib/piiMask.ts`) into Round 2.
+
+- Explicit engine mode selector in the header (`Auto (Gemini + Fallback)` | `Deterministic Only`) with visible `Live Gemini` / `Deterministic Fallback` badges.
 - Split-screen workspace: editable source pane with toggleable exact-span
-  highlight overlay (`[spanStart..spanEnd]` character offsets).
-- Live audit strip: Verified Confirmed · Unclear/Demoted · Missing · Conflicts ·
-  Engine Mode.
+  highlight overlay (`[spanStart..spanEnd]` character offsets), smooth scroll +
+  1.2s teal pulse when clicking any requirement or fork card.
+- Live audit strip + collapsible **Span Gate Audit** row showing candidate
+  claims, exact verbatim matches, and auto-demoted items with their `gateNote`.
 - Interactive ForkCards (A / B / Custom) with engineering delta, effort ratio
   (e.g. `1x` vs `3.5x`), live recompile.
-- Inline editing everywhere: requirement statements, status overrides, add /
-  delete items, checklist checkboxes, direct brief editing with recompile.
+- Bulletproof inline editing everywhere: requirement statements, status
+  overrides, add / delete items, checklist checkboxes + inline deliverable text
+  editing + manual deliverable add/delete, direct brief editing with
+  `Manual edit preserved` badge and `Reset to compiled` button.
 - Client Questions tab (top 5 by rework risk) + Copy-for-WhatsApp / Email.
 - Export menu: Copy Markdown, Download `.md`, Download JSON audit, Reset.
-- Optional PII masking (emails, phones, URLs → `[EMAIL_1]` etc.) applied locally
-  before the API call and restored client-side afterwards.
+- Inline validation for empty/`<10 char` requests and clear timeout/error
+  fallback notices.
 - localStorage draft persistence (debounced, corruption-safe).
 - 3 one-click sample presets covering vague+conflict, Hinglish, and clean input.
 

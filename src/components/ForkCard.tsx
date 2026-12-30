@@ -7,6 +7,7 @@ interface Props {
   fork: ScopeFork;
   onSelect: (id: string, sel: ForkSelection, customAnswer?: string) => void;
   onQuoteHover: (quote: string | null) => void;
+  onQuoteFocus: (quote: string) => void;
 }
 
 function OptionButton({
@@ -44,7 +45,7 @@ function OptionButton({
   );
 }
 
-export default function ForkCard({ fork, onSelect, onQuoteHover }: Props) {
+export default function ForkCard({ fork, onSelect, onQuoteHover, onQuoteFocus }: Props) {
   const [customText, setCustomText] = useState(fork.customAnswer ?? "");
 
   const optA = fork.optionA;
@@ -55,16 +56,24 @@ export default function ForkCard({ fork, onSelect, onQuoteHover }: Props) {
       className="rounded-lg border border-[#D1D5DB] bg-white"
       onMouseLeave={() => onQuoteHover(null)}
     >
-      <div className="flex items-start justify-between gap-3 border-b border-[#D1D5DB] px-4 py-3">
+      <div
+        className="flex cursor-pointer items-start justify-between gap-3 border-b border-[#D1D5DB] px-4 py-3 hover:bg-[#F8FAFC]/60"
+        onClick={() => {
+          if (fork.linkedQuote) onQuoteFocus(fork.linkedQuote);
+        }}
+      >
         <div>
           <h3 className="text-sm font-semibold text-[#111827]">{fork.title}</h3>
           <button
             type="button"
             onMouseEnter={() => onQuoteHover(fork.linkedQuote)}
             onFocus={() => onQuoteHover(fork.linkedQuote)}
-            onClick={() => onQuoteHover(fork.linkedQuote)}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (fork.linkedQuote) onQuoteFocus(fork.linkedQuote);
+            }}
             className="mt-1 font-mono text-[11px] text-[#475569] underline decoration-dotted underline-offset-2 hover:text-[#0F766E] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]"
-            title="Highlight source span"
+            title="Scroll & highlight source span"
           >
             “{fork.linkedQuote.length > 90 ? fork.linkedQuote.slice(0, 90) + "…" : fork.linkedQuote}”
           </button>
