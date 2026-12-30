@@ -1,6 +1,6 @@
 # BriefReady — EARS-Grounded Brief Review & Scope Forking
 
-**By Team ForkGuard**
+**By Team ForkGuard** · **Live Demo:** https://briefready-ten-khaki.vercel.app/
 
 Paste ONE vague project request (chat/email blob, English or Hinglish) and get a
 quote-verified, editable draft brief in EARS syntax — with interactive
